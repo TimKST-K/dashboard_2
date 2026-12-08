@@ -265,6 +265,8 @@
     .tl-star.owner { color: #E61E3C; }
     .tl-star.joint { color: #EB691E; }
     .tl-star.po { color: #009B64; }
+    .tl-star.sm { position: static; display: inline-block; font-size: 22px; line-height: 1; filter: none; animation: none; }
+    .status-chip .ic { display: inline-flex; align-items: center; }
 
     /* Раскрывашка */
     .tl-details-cell {
@@ -284,6 +286,17 @@
     .info-item strong { color: var(--text-main); font-weight: 600; display: inline-block; min-width: 110px; }
     
     .tl-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 14px 20px; font-size: 12px; color: var(--text-muted); background: #fff; position: relative; }
+    .tl-filters { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 20px; margin: 0 0 16px; display: flex; flex-direction: column; gap: 10px; }
+    .tl-filters:empty { display: none; }
+    .tlf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .tlf-title { font-size: 12px; color: var(--text-muted); min-width: 120px; }
+    .tlf-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: #fff; font-size: 12px; color: var(--text-main); cursor: pointer; font-family: inherit; line-height: 1.4; transition: background .15s, border-color .15s; }
+    .tlf-chip:hover { border-color: #234B9B; }
+    .tlf-chip.on { background: #234B9B; border-color: #234B9B; color: #fff; }
+    .tlf-chip.zero:not(.on) { opacity: .45; }
+    .tlf-chip .n { font-size: 11px; opacity: .7; }
+    .tlf-reset { margin-left: auto; font-size: 12px; color: #234B9B; background: none; border: none; cursor: pointer; font-family: inherit; padding: 4px 8px; }
+    .tlf-reset[hidden] { display: none; }
     .tl-legend > span { display: inline-flex; align-items: center; gap: 6px; }
     .tl-legend .tl-check.sm { position: static; width: 20px; height: 20px; line-height: 20px; font-size: 13px; }
 
@@ -452,12 +465,13 @@
       <div class="tl-legend">
         <span><span class="tl-mark owner sm">!</span> Этап на стороне владельца процесса</span>
         <span><span class="tl-mark joint sm">🤝</span> Совместная работа ПО и владельца</span>
-        <span><span class="star-icon" style="color:#009B64">★</span> Работа на стороне ПО</span>
+        <span><span class="tl-star po sm">★</span> Работа на стороне ПО</span>
         <span><span class="tl-check sm">✓</span> Этап завершён</span>
       </div>
     </div>
 
     <div class="section-title">Проекты в работе <span id="cnt-active"></span></div>
+    <div class="tl-filters" id="tl-filters"></div>
     <div id="tl-table-active"></div>
 
     <div class="section-title">Завершённые проекты <span id="cnt-done"></span></div>
@@ -792,7 +806,10 @@
         const list = Object.keys(q).sort().map(k => {
           const v = q[k];
           const items = Array.isArray(v) ? v : ((v && v.items) || []);
-          return { key: k, label: qLabel(k), items, status: Array.isArray(v) ? null : mapQStatus(v && v.status) };
+          const changes = (!Array.isArray(v) && v && Array.isArray(v.changes) && v.changes.length)
+            ? v.changes.map(c => ({ text: c.text, status: mapQStatus(c.status) }))
+            : items.map(t => ({ text: t, status: null }));
+          return { key: k, label: qLabel(k), items, changes, status: Array.isArray(v) ? null : mapQStatus(v && v.status) };
         });
         if (!list.length) return list;
         if (isDeployed(p)) { list.forEach(x => x.status = 'done'); return list; }
@@ -803,6 +820,8 @@
         }
         return list;
       }
+
+      const chSt = (p, c, x) => (c.status && !isDeployed(p)) ? c.status : x.status;
 
       container.innerHTML = data.map(p => {
         const states = getStageStates(p);
@@ -835,8 +854,10 @@
                 const cls = 'tl-q' + (si > 0 && si % 4 === 0 ? ' ys' : '');
                 if (!x || (starSlot >= 0 && si > starSlot)) return `<div class="${cls}"></div>`;
                 const mk = x.status === 'current' ? marker : (x.status === 'done' ? doneMark('Этап завершён') : dot('planned'));
-                const note = x.items.join(', ');
-                return `<div class="${cls}" title="${esc(x.label + (note ? ': ' + note : ''))}">${mk}${note ? `<div class="tl-q-label">${esc(note)}</div>` : ''}</div>`;
+                const sym = { done: '✓', current: '★', todo: '○' };
+                const lines = x.changes.map(c => (x.changes.length > 1 ? (sym[chSt(p, c, x)] || '✓') + ' ' : '') + c.text);
+                const note = x.changes.length > 1 ? `${x.changes[0].text} (+${x.changes.length - 1})` : (x.changes[0] ? x.changes[0].text : '');
+                return `<div class="${cls}" title="${esc(x.label + (lines.length ? ':\n' + lines.join('\n') : ''))}">${mk}${note ? `<div class="tl-q-label">${esc(note)}</div>` : ''}</div>`;
               }).join('') + `</div>`;
               if (state === 'current') starSeen = true;
             } else if (state === 'current') {
@@ -878,7 +899,7 @@
                     <div class="info-item"><strong>Владелец:</strong> ${esc(p.owner)}</div>
                     <div class="info-item"><strong>Участники:</strong> ${esc((p.participants || []).join(', '))}</div>
                     <div class="info-item"><strong>Пользователи:</strong> ${esc((p.users || []).join(', '))}</div>
-                    ${(Array.isArray(p.metrics) ? p.metrics.length : p.metrics) ? `<div class="info-item"><strong>Направлен на метрики:</strong> ${esc(Array.isArray(p.metrics) ? p.metrics.join(', ') : p.metrics)}</div>` : ''}
+                    ${(Array.isArray(p.metrics) ? p.metrics.length : p.metrics) ? `<div class="info-item"><strong>На какие целевые показатели направлен проект:</strong> ${esc(Array.isArray(p.metrics) ? p.metrics.join(', ') : p.metrics)}</div>` : ''}
                     <div class="info-item"><strong>Дата начала:</strong> ${esc(fmtDMY(p.start))}</div>
                     <div class="info-item"><strong>Дата окончания:</strong> ${esc(fmtDMY(p.end))}</div>
                     ${p.description ? `<div class="info-item"><strong>Описание:</strong> ${esc(p.description)}</div>` : ''}
@@ -889,7 +910,9 @@
                       const qs = getQuarters(p, states[4]);
                       if (!qs.length) return '<div style="color:var(--text-muted); font-size:13px;">Данные по кварталам пока отсутствуют</div>';
                       const mark = { done: '✓', current: '★', todo: '○' };
-                      return qs.map(x => `<div class="q-item"><strong>${mark[x.status] || '✓'} ${esc(x.label)}:</strong> <span>${esc(x.items.join(', ') || '—')}</span></div>`).join('');
+                      return qs.map(x => x.changes.length
+                        ? `<div class="q-item"><strong>${esc(x.label)}:</strong>` + x.changes.map(c => `<div>${mark[chSt(p, c, x)] || '✓'} ${esc(c.text)}</div>`).join('') + `</div>`
+                        : `<div class="q-item"><strong>${mark[x.status] || '✓'} ${esc(x.label)}:</strong> <span>—</span></div>`).join('');
                     })()}
                   </div>
                 </div>
@@ -906,11 +929,14 @@
       if (role === 'joint') return '<div class="tl-mark joint" title="Совместная работа ПО и владельца">🤝</div>';
       return '<div class="tl-star po" title="Работа на стороне ПО">★</div>';
     }
-    let TL_YEARS = [2024, 2025, 2026];
+    let TL_YEARS = [2026, 2027];
 
     const STAGE_NAMES = { analysis: 'Анализ', current_state: 'Текущее состояние', target_state: 'Целевое состояние',
       decision: 'Принятие решения', implementation: 'Внедрение изменений', deployed: 'Завершён' };
-    const ROLE_CHIPS = { owner: ['!', 'На стороне владельца процесса'], joint: ['🤝', 'Совместная работа ПО и владельца'], po: ['★', 'Работа на стороне ПО'] };
+    const ROLE_CHIPS = {
+      owner: ['<span class="tl-mark owner sm">!</span>', 'На стороне владельца процесса'],
+      joint: ['<span class="tl-mark joint sm">🤝</span>', 'Совместная работа ПО и владельца'],
+      po: ['<span class="tl-star po sm">★</span>', 'Работа на стороне ПО'] };
     function statusBlock(p) {
       const r = p.status_report || {};
       const st = String(p.status || '').trim().toLowerCase();
@@ -926,11 +952,7 @@
         sec('Проблемы и риски', '!', '#E61E3C', r.issues),
         sec('Ближайшие шаги', '→', '#0F2D69', r.next)
       ].join('');
-      const paragraphs = String(r.text || '').split(/\n{2,}/).map(t => t.trim()).filter(Boolean)
-        .map(t => `<p>${esc(t).replace(/\n/g, '<br>')}</p>`).join('');
-      const body = (r.summary ? `<p class="status-summary">${esc(r.summary)}</p>` : '')
-        + (paragraphs ? `<div class="status-text">${paragraphs}</div>` : '')
-        + (sections ? `<div class="status-grid">${sections}</div>` : '');
+      const body = sections ? `<div class="status-grid">${sections}</div>` : '';
       return `<div class="status-card" style="--st-accent:${palette[0]}; --st-tint:${palette[1]}">
         <div class="status-head">
           <h4>Статус</h4>
@@ -1011,17 +1033,84 @@
     function renderTimeline(data) {
       const years = data.flatMap(p => Object.keys((p.stages && p.stages.implementation && p.stages.implementation.quarters) || {})
         .map(k => { const m = String(k).match(/^(\d{4})/); return m ? +m[1] : null; }).filter(Boolean));
-      const minY = Math.min(2024, ...years), maxY = Math.max(2026, ...years);
+      const minY = Math.min(2026, ...years), maxY = Math.max(2027, ...years);
       TL_YEARS = []; for (let y = minY; y <= maxY; y++) TL_YEARS.push(y);
 
       const active = data.filter(p => !isDeployedStatus(p));
       const done = data.filter(p => isDeployedStatus(p));
-      document.getElementById('tl-table-active').innerHTML = tlSkeleton('active');
-      document.getElementById('cnt-active').textContent = active.length;
+      tlActiveAll = active;
+      if (!tlFiltersLoaded) { loadTlFilters(); tlFiltersLoaded = true; }
+      applyTlFilters();
       document.getElementById('cnt-done').textContent = done.length;
-      renderTimelineTable(active, 'active', 'Нет проектов в работе');
       renderResultsTable(done);
       syncTlVw();
+    }
+
+    // ===== Фильтры текущих проектов: внутри группы — «или», между группами — «и» =====
+    const TLF = { side: new Set(), stage: new Set(), status: new Set() };
+    let tlActiveAll = [];
+    let tlFiltersLoaded = false;
+    let tlFiltersBound = false;
+    const SIDE_KEYS = ['owner', 'joint', 'po'];
+    const SIDE_LABELS = { owner: 'На стороне владельца', joint: 'Совместно', po: 'Процессный офис' };
+    const sideOf = p => SIDE_KEYS.includes(p.stage_role) ? p.stage_role : 'po';
+    const statusOf = p => String(p.status || '').trim().toLowerCase() || 'не указан';
+    const FGET = { side: sideOf, stage: projectStageKey, status: statusOf };
+    const tlPass = (p, skip) => Object.keys(TLF).every(g => g === skip || !TLF[g].size || TLF[g].has(FGET[g](p)));
+    const tlAny = () => Object.values(TLF).some(s => s.size);
+    function tlGroups() {
+      const ord = ['в работе', 'на паузе'];
+      const rank = s => (ord.indexOf(s) < 0 ? 9 : ord.indexOf(s));
+      const statuses = [...new Set(tlActiveAll.map(statusOf))].sort((a, b) => rank(a) - rank(b));
+      return [
+        { key: 'side', title: 'Сторона работы', opts: SIDE_KEYS.map(k => ({ v: k, label: SIDE_LABELS[k], icon: ROLE_CHIPS[k][0] })) },
+        { key: 'stage', title: 'Этап проекта', opts: STAGE_KEYS.map(k => ({ v: k, label: STAGE_NAMES[k] })) },
+        { key: 'status', title: 'Статус проекта', opts: statuses.map(s => ({ v: s, label: s.charAt(0).toUpperCase() + s.slice(1) })) }
+      ];
+    }
+    function renderTlFilters() {
+      const box = document.getElementById('tl-filters');
+      if (!box) return;
+      if (!tlActiveAll.length) { box.innerHTML = ''; return; }
+      box.innerHTML = tlGroups().map(g => `<div class="tlf-row"><span class="tlf-title">${g.title}</span>`
+        + g.opts.map(o => {
+          const n = tlActiveAll.filter(p => tlPass(p, g.key) && FGET[g.key](p) === o.v).length;
+          const on = TLF[g.key].has(o.v);
+          return `<button type="button" class="tlf-chip${on ? ' on' : ''}${n ? '' : ' zero'}" data-g="${g.key}" data-v="${esc(o.v)}" aria-pressed="${on}">${o.icon || ''}${esc(o.label)} <span class="n">${n}</span></button>`;
+        }).join('') + '</div>').join('')
+        + `<div class="tlf-row"><button type="button" class="tlf-reset" data-reset="1"${tlAny() ? '' : ' hidden'}>✕ Сбросить фильтры</button></div>`;
+      if (!tlFiltersBound) {
+        tlFiltersBound = true;
+        box.addEventListener('click', e => {
+          const b = e.target.closest('button');
+          if (!b) return;
+          if (b.dataset.reset) { Object.values(TLF).forEach(s => s.clear()); }
+          else if (b.dataset.g) { const s = TLF[b.dataset.g]; s.has(b.dataset.v) ? s.delete(b.dataset.v) : s.add(b.dataset.v); }
+          applyTlFilters();
+        });
+      }
+    }
+    function saveTlFilters() {
+      try {
+        const u = new URLSearchParams(location.search);
+        Object.keys(TLF).forEach(g => { TLF[g].size ? u.set(g, [...TLF[g]].join(',')) : u.delete(g); });
+        history.replaceState(null, '', location.pathname + (u.toString() ? '?' + u.toString() : '') + location.hash);
+      } catch (e) { /* например, при открытии файла напрямую */ }
+    }
+    function loadTlFilters() {
+      try {
+        const u = new URLSearchParams(location.search);
+        Object.keys(TLF).forEach(g => { const v = u.get(g); if (v) v.split(',').forEach(x => x && TLF[g].add(x)); });
+      } catch (e) { /* без фильтров из адреса */ }
+    }
+    function applyTlFilters() {
+      const filtered = tlActiveAll.filter(p => tlPass(p, null));
+      document.getElementById('tl-table-active').innerHTML = tlSkeleton('active');
+      document.getElementById('cnt-active').textContent = tlAny() ? `${filtered.length} из ${tlActiveAll.length}` : tlActiveAll.length;
+      renderTlFilters();
+      renderTimelineTable(filtered, 'active', tlAny() ? 'Нет проектов, подходящих под выбранные фильтры' : 'Нет проектов в работе');
+      syncTlVw();
+      saveTlFilters();
     }
 
     // ============================================================
