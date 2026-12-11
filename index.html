@@ -290,12 +290,13 @@
     .tl-filters:empty { display: none; }
     .tlf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .tlf-title { font-size: 12px; color: var(--text-muted); min-width: 120px; }
-    .tlf-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: #fff; font-size: 12px; color: var(--text-main); cursor: pointer; font-family: inherit; line-height: 1.4; transition: background .15s, border-color .15s; }
+    .tlf-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); background: #fff; font-size: 12px; color: var(--text-main); cursor: pointer; font-family: inherit; line-height: 1.4; transition: background .15s, border-color .15s; text-align: left; }
     .tlf-chip:hover { border-color: #234B9B; }
     .tlf-chip.on { background: #234B9B; border-color: #234B9B; color: #fff; }
     .tlf-chip.zero:not(.on) { opacity: .45; }
     .tlf-chip .n { font-size: 11px; opacity: .7; }
-    .tlf-reset { margin-left: auto; font-size: 12px; color: #234B9B; background: none; border: none; cursor: pointer; font-family: inherit; padding: 4px 8px; }
+    .tlf-reset, .tlf-more { font-size: 12px; color: #234B9B; background: none; border: none; cursor: pointer; font-family: inherit; padding: 4px 8px; }
+    .tlf-reset { margin-left: auto; }
     .tlf-reset[hidden] { display: none; }
     .tl-legend > span { display: inline-flex; align-items: center; gap: 6px; }
     .tl-legend .tl-check.sm { position: static; width: 20px; height: 20px; line-height: 20px; font-size: 13px; }
@@ -475,6 +476,7 @@
     <div id="tl-table-active"></div>
 
     <div class="section-title">Завершённые проекты <span id="cnt-done"></span></div>
+    <div class="tl-filters" id="done-filters"></div>
     <div id="tl-table-done"></div>
 
     <!-- Экспорт -->
@@ -984,10 +986,10 @@
       </div>`;
     }
 
-    function renderResultsTable(list) {
+    function renderResultsTable(list, emptyText) {
       const host = document.getElementById('tl-table-done');
       if (!list.length) {
-        host.innerHTML = '<div class="res-card"><div style="padding:32px; text-align:center; color:#929292;">Завершённых проектов пока нет</div></div>';
+        host.innerHTML = '<div class="res-card"><div style="padding:32px; text-align:center; color:#929292;">' + esc(emptyText || 'Завершённых проектов пока нет') + '</div></div>';
         return;
       }
       const val = v => (v == null || v === '' ? '—' : esc(v));
@@ -1039,10 +1041,10 @@
       const active = data.filter(p => !isDeployedStatus(p));
       const done = data.filter(p => isDeployedStatus(p));
       tlActiveAll = active;
+      doneAll = done;
       if (!tlFiltersLoaded) { loadTlFilters(); tlFiltersLoaded = true; }
       applyTlFilters();
-      document.getElementById('cnt-done').textContent = done.length;
-      renderResultsTable(done);
+      applyDoneFilter();
       syncTlVw();
     }
 
@@ -1094,6 +1096,7 @@
       try {
         const u = new URLSearchParams(location.search);
         Object.keys(TLF).forEach(g => { TLF[g].size ? u.set(g, [...TLF[g]].join(',')) : u.delete(g); });
+        DF.size ? u.set('ind', [...DF].join('|')) : u.delete('ind');
         history.replaceState(null, '', location.pathname + (u.toString() ? '?' + u.toString() : '') + location.hash);
       } catch (e) { /* например, при открытии файла напрямую */ }
     }
@@ -1101,6 +1104,7 @@
       try {
         const u = new URLSearchParams(location.search);
         Object.keys(TLF).forEach(g => { const v = u.get(g); if (v) v.split(',').forEach(x => x && TLF[g].add(x)); });
+        const ind = u.get('ind'); if (ind) ind.split('|').forEach(x => x && DF.add(x));
       } catch (e) { /* без фильтров из адреса */ }
     }
     function applyTlFilters() {
@@ -1110,6 +1114,51 @@
       renderTlFilters();
       renderTimelineTable(filtered, 'active', tlAny() ? 'Нет проектов, подходящих под выбранные фильтры' : 'Нет проектов в работе');
       syncTlVw();
+      saveTlFilters();
+    }
+
+    // ===== Фильтр завершённых проектов: по целевым показателям (названия показателей) =====
+    const DF = new Set();
+    let doneAll = [];
+    let doneShowAll = false;
+    let doneFiltersBound = false;
+    const DONE_VISIBLE = 10;
+    const indKey = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase();
+    const indLabel = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+    const projectInds = p => [...new Set(((p.result && p.result.indicators) || []).map(i => indKey(i.name)).filter(Boolean))];
+    function renderDoneFilters() {
+      const box = document.getElementById('done-filters');
+      if (!box) return;
+      const labels = new Map(), counts = new Map();
+      doneAll.forEach(p => {
+        ((p.result && p.result.indicators) || []).forEach(i => { const k = indKey(i.name); if (k && !labels.has(k)) labels.set(k, indLabel(i.name)); });
+        projectInds(p).forEach(k => counts.set(k, (counts.get(k) || 0) + 1));
+      });
+      DF.forEach(k => { if (!labels.has(k)) DF.delete(k); });
+      if (!labels.size) { box.innerHTML = ''; return; }
+      const keys = [...labels.keys()].sort((a, b) => (counts.get(b) - counts.get(a)) || labels.get(a).localeCompare(labels.get(b), 'ru'));
+      const shown = (doneShowAll || keys.length <= DONE_VISIBLE) ? keys : keys.filter((k, i) => i < DONE_VISIBLE || DF.has(k));
+      box.innerHTML = `<div class="tlf-row"><span class="tlf-title">Целевой показатель</span>`
+        + shown.map(k => `<button type="button" class="tlf-chip${DF.has(k) ? ' on' : ''}" data-ind="${esc(k)}" aria-pressed="${DF.has(k)}">${esc(labels.get(k))} <span class="n">${counts.get(k)}</span></button>`).join('')
+        + (keys.length > DONE_VISIBLE ? `<button type="button" class="tlf-more" data-more="1">${doneShowAll ? 'Свернуть' : 'Ещё ' + (keys.length - shown.length)}</button>` : '')
+        + `</div><div class="tlf-row"><button type="button" class="tlf-reset" data-reset="1"${DF.size ? '' : ' hidden'}>✕ Сбросить фильтр</button></div>`;
+      if (!doneFiltersBound) {
+        doneFiltersBound = true;
+        box.addEventListener('click', e => {
+          const b = e.target.closest('button');
+          if (!b) return;
+          if (b.dataset.reset) DF.clear();
+          else if (b.dataset.more) doneShowAll = !doneShowAll;
+          else if (b.dataset.ind) { DF.has(b.dataset.ind) ? DF.delete(b.dataset.ind) : DF.add(b.dataset.ind); }
+          applyDoneFilter();
+        });
+      }
+    }
+    function applyDoneFilter() {
+      const filtered = DF.size ? doneAll.filter(p => projectInds(p).some(k => DF.has(k))) : doneAll;
+      document.getElementById('cnt-done').textContent = DF.size ? `${filtered.length} из ${doneAll.length}` : doneAll.length;
+      renderDoneFilters();
+      renderResultsTable(filtered, DF.size ? 'Нет завершённых проектов с выбранными показателями' : 'Завершённых проектов пока нет');
       saveTlFilters();
     }
 
